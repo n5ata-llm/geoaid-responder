@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GeoAid Responder</title>
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" 
+          integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" 
+          crossorigin=""/>
+    <!-- Leaflet-Geoman CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/@geoman-io/leaflet-geoman-free@latest/dist/leaflet-geoman.css" />
+    
+    <style>
+        body { 
+            margin: 0; 
+            padding: 0; 
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            display: flex; 
+            height: 100vh; 
+            overflow: hidden;
+        }
+        #sidebar { 
+            width: 320px; 
+            background: #f8f9fa; 
+            padding: 20px; 
+            border-right: 1px solid #dee2e6; 
+            display: flex; 
+            flex-direction: column;
+            box-shadow: 2px 0 5px rgba(0,0,0,0.1);
+            z-index: 1000;
+        }
+        #map { 
+            flex-grow: 1; 
+            height: 100vh; 
+            z-index: 1;
+        }
+        .btn { 
+            padding: 12px 20px; 
+            margin-top: 15px; 
+            background: #007bff; 
+            color: white; 
+            border: none; 
+            cursor: pointer; 
+            border-radius: 6px; 
+            font-size: 14px;
+            font-weight: 600;
+            transition: background 0.3s;
+        }
+        .btn:hover { 
+            background: #0056b3; 
+        }
+        .btn:disabled { 
+            background: #6c757d; 
+            cursor: not-allowed; 
+        }
+        #results { 
+            margin-top: 20px; 
+            padding: 15px; 
+            background: white; 
+            border-radius: 6px; 
+            font-size: 13px; 
+            white-space: pre-wrap; 
+            display: none;
+            border: 1px solid #dee2e6;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.05);
+        }
+        h2 { 
+            margin-top: 0; 
+            font-size: 20px; 
+            color: #212529;
+            border-bottom: 2px solid #007bff;
+            padding-bottom: 10px;
+        }
+        p { 
+            font-size: 13px; 
+            color: #495057;
+            line-height: 1.5;
+        }
+        .status-box {
+            background: #e7f3ff;
+            border-left: 4px solid #007bff;
+            padding: 10px;
+            margin: 15px 0;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body>
+<div id="sidebar">
+    <h2>GeoAid Responder</h2>
+    <p>Draw an Area of Interest (AOI) or place markers to analyze geospatial data.</p>
+    
+    <div class="status-box">
+        <strong>Status:</strong> <span id="status">Ready to draw. Use tools on the left.</span>
+    </div>
+    
+    <button id="analyzeBtn" class="btn" disabled>Run Analysis</button>
+        <hr style="margin: 20px 0; border: none; border-top: 1px solid #dee2e6;">
+
+<h3 style="margin: 0 0 10px 0; font-size: 16px; color: #212529;">📁 Upload Imagery</h3>
+<input type="file" id="geotiffInput" accept=".tif,.tiff" style="display: none;">
+<button id="uploadBtn" class="btn" style="background: #28a745;">
+    Upload GeoTIFF
+</button>
+<div id="uploadStatus" style="margin-top: 10px; font-size: 12px; color: #6c757d;"></div>
+
+<div id="layerControl" style="margin-top: 15px; display: none;">
+    <label style="font-size: 13px; display: flex; align-items: center; gap: 10px;">
+        <input type="checkbox" id="layerVisibility" checked>
+        Show Imagery Layer
+    </label>
+    <div style="margin-top: 10px;">
+        <label style="font-size: 13px;">Opacity:</label>
+        <input type="range" id="layerOpacity" min="0" max="100" value="70" 
+               style="width: 100%; margin-top: 5px;">
+    </div>
+</div>
+    <div id="results"></div>
+</div>
+
+<div id="map"></div>
+
+<!-- Leaflet JS -->
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" 
+        integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" 
+        crossorigin=""></script>
+<!-- Leaflet-Geoman JS -->
+<script src="https://unpkg.com/@geoman-io/leaflet-geoman-free@latest/dist/leaflet-geoman.min.js"></script>
+
+<script>
+    // 1. Initialize Map
+    const map = L.map('map').setView([40.7128, -74.0060], 13);
+
+    // 2. Add OpenStreetMap Base Layer
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+        maxZoom: 19
+    }).addTo(map);
+
+    // 3. Initialize Geoman Drawing Tools
+    map.pm.addControls({
+        position: 'topleft',
+        drawMarker: true,
+        drawPolygon: true,
+        drawRectangle: true,
+        drawCircle: false,
+        drawCircleMarker: false,
+        editMode: true,
+        dragMode: true,
+        removalMode: true
+    });
+
+    // 4. Layer Group for drawn items
+    let drawnItems = L.featureGroup().addTo(map);
+    
+    // 5. Handle Drawing Events
+    map.on('pm:create', (e) => {
+        drawnItems.addLayer(e.layer);
+        document.getElementById('analyzeBtn').disabled = false;
+        document.getElementById('status').innerText = `AOI/Annotations ready. ${drawnItems.getLayers().length} feature(s) drawn.`;
+    });
+
+    map.on('pm:remove', () => {
+        const layerCount = drawnItems.getLayers().length;
+        if (layerCount === 0) {
+            document.getElementById('analyzeBtn').disabled = true;
+            document.getElementById('status').innerText = 'Ready to draw. Use tools on the left.';
+        } else {
+            document.getElementById('status').innerText = `${layerCount} feature(s) remaining.`;
+        }
+    });
+
+    // 6. Handle Analysis Button
+    document.getElementById('analyzeBtn').addEventListener('click', async () => {
+        const btn = document.getElementById('analyzeBtn');
+        const resultsDiv = document.getElementById('results');
+        
+        btn.disabled = true;
+        btn.innerText = "Processing...";
+        resultsDiv.style.display = 'block';
+        resultsDiv.innerHTML = "🔄 Sending data to backend...";
+
+        const geojson = drawnItems.toGeoJSON();
+
+        try {
+            const response = await fetch('/analyze', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ geojson: geojson })
+            });
+            
+            if (!response.ok) throw new Error(`Server error: ${response.status}`);
+            
+            const data = await response.json();
+            
+            resultsDiv.innerHTML = 
+                `<strong style="color: #007bff; font-size: 16px;">📊 Analysis Report</strong>\n\n` +
+                `<strong>📍 Area:</strong> ${data.insights.aoi_area_estimate}\n` +
+                `<strong>⚠️ Risk Level:</strong> <span style="color: #dc3545; font-weight: bold;">${data.insights.damage_risk_level}</span>\n` +
+                `<strong>🏷️ Features:</strong> ${data.insights.annotations_processed} processed\n\n` +
+                `<em style="color: #6c757d;">${data.insights.recommendation}</em>`;
+                
+            document.getElementById('status').innerText = 'Analysis complete!';
+                
+        } catch (error) {
+            resultsDiv.innerHTML = `<span style="color: #dc3545;">❌ Error: ${error.message}</span>`;
+        } finally {
+            btn.disabled = false;
+            btn.innerText = "Run Analysis";
+        }
+    });
+    
+    // Initial status update
+    document.getElementById('status').innerText = 'Map loaded. Select a drawing tool to begin.';
+
+// 7. GeoTIFF Upload Handling
+let uploadedLayer = null;
+let currentFileId = null;
+
+document.getElementById('uploadBtn').addEventListener('click', () => {
+    document.getElementById('geotiffInput').click();
+});
+
+document.getElementById('geotiffInput').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    
+    const statusDiv = document.getElementById('uploadStatus');
+    statusDiv.innerHTML = '⏳ Uploading...';
+    
+    const formData = new FormData();
+    formData.append('file', file);
+    
+    try {
+        const response = await fetch('/upload-geotiff', {
+            method: 'POST',
+            body: formData
+        });
+        
+        if (!response.ok) {
+            const error = await response.json();
+            throw new Error(error.detail);
+        }
+        
+        const metadata = await response.json();
+        currentFileId = metadata.file_id;
+        
+        // Get bounds and fit map
+        const boundsResponse = await fetch(`/geotiff/${metadata.file_id}/bounds`);
+        const bounds = await boundsResponse.json();
+        
+        // Fit map to GeoTIFF bounds
+        const latLngBounds = [
+            [bounds.south, bounds.west],
+            [bounds.north, bounds.east]
+        ];
+        map.fitBounds(latLngBounds);
+        
+        // For MVP: Create a simple overlay (we'll improve this later)
+        // This is a placeholder - in production, you'd serve actual tiles
+        const overlay = L.rectangle(latLngBounds, {
+            color: '#ff7800',
+            weight: 2,
+            opacity: 0.8,
+            fillColor: '#ff7800',
+            fillOpacity: 0.2
+        }).addTo(map);
+        
+        overlay.bindPopup(`📄 ${metadata.filename}<br>Size: ${metadata.width}x${metadata.height}px<br>CRS: ${metadata.crs}`);
+        
+        uploadedLayer = overlay;
+        currentFileId = metadata.file_id;
+        
+        // Show layer controls
+        document.getElementById('layerControl').style.display = 'block';
+        statusDiv.innerHTML = `✅ <strong>${metadata.filename}</strong> loaded successfully!`;
+        statusDiv.style.color = '#28a745';
+        
+    } catch (error) {
+        statusDiv.innerHTML = `❌ Error: ${error.message}`;
+        statusDiv.style.color = '#dc3545';
+    }
+});
+
+// Layer visibility toggle
+document.getElementById('layerVisibility').addEventListener('change', (e) => {
+    if (uploadedLayer) {
+        if (e.target.checked) {
+            map.addLayer(uploadedLayer);
+        } else {
+            map.removeLayer(uploadedLayer);
+        }
+    }
+});
+
+// Layer opacity control
+document.getElementById('layerOpacity').addEventListener('input', (e) => {
+    if (uploadedLayer) {
+        uploadedLayer.setStyle({ opacity: e.target.value / 100 });
+    }
+});
+
+</script>
+</body>
+</html>
